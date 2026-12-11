@@ -1,0 +1,3 @@
+#!/bin/sh
+# 提交前自动做一次隐私扫描，挡住私人数据进仓库
+node scripts/privacy-scan.mjs --staged || exit 1

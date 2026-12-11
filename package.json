@@ -9,7 +9,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepare": "node scripts/install-hooks.mjs",
+    "scan:privacy": "node scripts/privacy-scan.mjs --staged"
   },
   "dependencies": {
     "date-fns": "^4.1.0",
