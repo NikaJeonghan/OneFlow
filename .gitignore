@@ -8,3 +8,8 @@ coverage/
 .DS_Store
 Thumbs.db
 *.tsbuildinfo
+
+# 本地临时文件与自动备份
+.tmp-*
+*.tmp
+.oneflow-backup/

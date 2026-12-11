@@ -27,11 +27,50 @@ export interface Project {
   updatedAt: string
 }
 
+/**
+ * 时刻下面的一条备注。
+ * createdAt 是这条备注被写入的那一刻，精确到毫秒，展示时精确到秒。
+ */
+export interface MomentNote {
+  id: string
+  text: string
+  createdAt: string
+}
+
+/**
+ * 时刻：一个时间锚点 + 一条记录 + 若干条备注。
+ *
+ * record 是按下「记录此刻」时留下的正文，允许为空 —— 先占住时间点，内容之后回来补。
+ * notes 是之后陆续追加的备注，每条各自保留自己的写入时刻。
+ * capturedAt 是锚点时刻，record 与它同刻；后续备注的时间各自独立。
+ */
+export interface Moment {
+  id: string
+  record: string
+  notes: MomentNote[]
+  capturedAt: string
+  createdAt: string
+  updatedAt: string
+}
+
+export const SNAPSHOT_VERSION = 4 as const
+
 export interface OneFlowSnapshot {
-  version: 1
+  version: typeof SNAPSHOT_VERSION
   exportedAt: string
   tasks: Task[]
   projects: Project[]
+  moments: Moment[]
+}
+
+/**
+ * 某次危险操作（目前是整体导入）之前自动留存的快照。
+ * 放在独立的表里，所以即使数据表被清空，它也还在。
+ */
+export interface SnapshotBackup {
+  id: string
+  savedAt: string
+  snapshot: OneFlowSnapshot
 }
 
 export interface NewTaskInput {
@@ -45,6 +84,13 @@ export interface NewTaskInput {
   plannedDate?: string
   plannedTime?: string
   estimateMinutes?: number
+}
+
+export interface NewMomentInput {
+  /** 允许省略或留空，得到一个只含时间点的时刻 */
+  text?: string
+  /** 省略时由数据层取当前时刻 */
+  capturedAt?: string
 }
 
 export const STATUS_LABELS: Record<TaskStatus, string> = {

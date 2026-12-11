@@ -2,12 +2,17 @@ import { create } from 'zustand'
 import {
   DEFAULT_PROJECT_ID,
   initialiseDatabase,
+  removeMoment,
   removeTask,
   replaceSnapshot,
+  saveBackup,
+  saveMoment,
   saveProject,
   saveTask,
 } from '../data/db'
-import type { NewTaskInput, OneFlowSnapshot, Project, Task, TaskStatus } from '../data/types'
+import { SNAPSHOT_VERSION } from '../data/types'
+import type { Moment, MomentNote, NewMomentInput, NewTaskInput, OneFlowSnapshot, Project, SnapshotBackup, Task, TaskStatus } from '../data/types'
+import { makeId } from '../lib/id'
 
 interface ToastState {
   message: string
@@ -18,44 +23,76 @@ interface ToastState {
 interface OneFlowState {
   tasks: Task[]
   projects: Project[]
+  moments: Moment[]
   ready: boolean
+  /** 本地数据读取失败时的原因，用于给用户一个可操作的提示 */
+  error?: string
   selectedTaskId?: string
   toast?: ToastState
+  /** 记录时把内容追加到最近一条时刻，而不是新建一条时刻 */
+  appendMode: boolean
   initialise: () => Promise<void>
+  retryInitialise: () => Promise<void>
   createTask: (input: NewTaskInput) => Promise<Task>
   updateTask: (id: string, patch: Partial<Task>) => Promise<void>
   completeTask: (id: string) => Promise<void>
   deleteTask: (id: string) => Promise<void>
   createProject: (name: string, color: string, description?: string) => Promise<Project>
+  createMoment: (input: NewMomentInput) => Promise<Moment>
+  updateMomentRecord: (momentId: string, text: string) => Promise<void>
+  appendNoteToLatest: (text: string) => Promise<Moment>
+  addMomentNote: (momentId: string, text: string) => Promise<void>
+  updateMomentNote: (momentId: string, noteId: string, text: string) => Promise<void>
+  deleteMomentNote: (momentId: string, noteId: string) => Promise<void>
+  deleteMoment: (id: string) => Promise<void>
+  toggleAppendMode: () => void
   selectTask: (id?: string) => void
   showToast: (toast: ToastState) => void
   clearToast: () => void
   snapshot: () => OneFlowSnapshot
   importSnapshot: (snapshot: OneFlowSnapshot) => Promise<void>
+  restoreSnapshot: (snapshot: OneFlowSnapshot) => Promise<void>
 }
 
 let initialising = false
 
-function makeId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
+/** 找到时间锚点最晚的一条时刻 */
+export function pickLatestMoment(moments: Moment[]): Moment | undefined {
+  let latest: Moment | undefined
+  for (const moment of moments) {
+    if (!latest || new Date(moment.capturedAt).getTime() > new Date(latest.capturedAt).getTime()) {
+      latest = moment
+    }
+  }
+  return latest
 }
 
 export const useOneFlowStore = create<OneFlowState>((set, get) => ({
   tasks: [],
   projects: [],
+  moments: [],
   ready: false,
   selectedTaskId: undefined,
   toast: undefined,
+  appendMode: false,
 
   initialise: async () => {
     if (get().ready || initialising) return
     initialising = true
     try {
       const data = await initialiseDatabase()
-      set({ ...data, ready: true })
+      set({ ...data, ready: true, error: undefined })
+    } catch (error) {
+      // 读取失败必须落到一个可见状态，否则界面会永远停在启动页
+      set({ error: error instanceof Error ? error.message : '本地数据读取失败' })
     } finally {
       initialising = false
     }
+  },
+
+  retryInitialise: async () => {
+    set({ error: undefined })
+    await get().initialise()
   },
 
   createTask: async (input) => {
@@ -149,19 +186,189 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
     return project
   },
 
+  createMoment: async (input) => {
+    const now = new Date().toISOString()
+    const capturedAt = input.capturedAt ?? now
+    // 记录允许留空：先占住时间点，内容之后回来补
+    const moment: Moment = {
+      id: makeId(),
+      record: input.text?.trim() ?? '',
+      notes: [],
+      capturedAt,
+      createdAt: now,
+      updatedAt: now,
+    }
+    await saveMoment(moment)
+    set((state) => ({ moments: [moment, ...state.moments] }))
+    return moment
+  },
+
+  updateMomentRecord: async (momentId, text) => {
+    const current = get().moments.find((moment) => moment.id === momentId)
+    if (!current) return
+    const next: Moment = {
+      ...current,
+      record: text.trim(),
+      updatedAt: new Date().toISOString(),
+    }
+    await saveMoment(next)
+    set((state) => ({ moments: state.moments.map((moment) => (moment.id === momentId ? next : moment)) }))
+  },
+
+  appendNoteToLatest: async (text) => {
+    const trimmed = text.trim()
+    if (!trimmed) {
+      const target = pickLatestMoment(get().moments)
+      if (!target) throw new Error('还没有可以追加的时刻')
+      return target
+    }
+    const target = pickLatestMoment(get().moments)
+    if (!target) return get().createMoment({ text: trimmed })
+
+    const note: MomentNote = { id: makeId(), text: trimmed, createdAt: new Date().toISOString() }
+    const next: Moment = {
+      ...target,
+      notes: [...target.notes, note],
+      updatedAt: new Date().toISOString(),
+    }
+    await saveMoment(next)
+    const targetId = target.id
+    set((state) => ({ moments: state.moments.map((moment) => (moment.id === targetId ? next : moment)) }))
+    return next
+  },
+
+  addMomentNote: async (momentId, text) => {
+    const current = get().moments.find((moment) => moment.id === momentId)
+    if (!current) return
+    const trimmed = text.trim()
+    if (!trimmed) return
+    const note: MomentNote = { id: makeId(), text: trimmed, createdAt: new Date().toISOString() }
+    const next: Moment = {
+      ...current,
+      notes: [...current.notes, note],
+      updatedAt: new Date().toISOString(),
+    }
+    await saveMoment(next)
+    set((state) => ({ moments: state.moments.map((moment) => (moment.id === momentId ? next : moment)) }))
+  },
+
+  updateMomentNote: async (momentId, noteId, text) => {
+    const current = get().moments.find((moment) => moment.id === momentId)
+    if (!current) return
+    const trimmed = text.trim()
+    const note = current.notes.find((item) => item.id === noteId)
+    if (!note || !trimmed) return
+    const next: Moment = {
+      ...current,
+      notes: current.notes.map((item) => (item.id === noteId ? { ...item, text: trimmed } : item)),
+      updatedAt: new Date().toISOString(),
+    }
+    await saveMoment(next)
+    set((state) => ({ moments: state.moments.map((moment) => (moment.id === momentId ? next : moment)) }))
+  },
+
+  deleteMomentNote: async (momentId, noteId) => {
+    const current = get().moments.find((moment) => moment.id === momentId)
+    if (!current) return
+    const note = current.notes.find((item) => item.id === noteId)
+    if (!note) return
+
+    // 只剩最后一条备注的时刻依旧保留：时刻本身就是一个时间锚点
+    const next: Moment = {
+      ...current,
+      notes: current.notes.filter((item) => item.id !== noteId),
+      updatedAt: new Date().toISOString(),
+    }
+    await saveMoment(next)
+    set((state) => ({
+      moments: state.moments.map((moment) => (moment.id === momentId ? next : moment)),
+      toast: {
+        message: '备注已删除',
+        actionLabel: '撤销',
+        onAction: async () => {
+          await saveMoment(current)
+          set((state) => ({ moments: state.moments.map((moment) => (moment.id === momentId ? current : moment)) }))
+        },
+      },
+    }))
+  },
+
+  deleteMoment: async (id) => {
+    const current = get().moments.find((moment) => moment.id === id)
+    if (!current) return
+    await removeMoment(id)
+    set((state) => ({
+      moments: state.moments.filter((moment) => moment.id !== id),
+      toast: {
+        message: '时刻已删除',
+        actionLabel: '撤销',
+        onAction: async () => {
+          await saveMoment(current)
+          set((state) => ({ moments: [current, ...state.moments] }))
+        },
+      },
+    }))
+  },
+
+  toggleAppendMode: () => set((state) => ({ appendMode: !state.appendMode })),
+
   selectTask: (id) => set({ selectedTaskId: id }),
   showToast: (toast) => set({ toast }),
   clearToast: () => set({ toast: undefined }),
   snapshot: () => ({
-    version: 1,
+    version: SNAPSHOT_VERSION,
     exportedAt: new Date().toISOString(),
     tasks: get().tasks,
     projects: get().projects,
+    moments: get().moments,
   }),
   importSnapshot: async (snapshot) => {
+    // 导入是整体替换，没有后悔药。先把当前数据存一份，导错了还能退回来
+    const now = new Date().toISOString()
+    const before: OneFlowSnapshot = {
+      version: SNAPSHOT_VERSION,
+      exportedAt: now,
+      tasks: get().tasks,
+      projects: get().projects,
+      moments: get().moments,
+    }
+    await saveBackup({ id: PREIMPORT_BACKUP_ID, savedAt: now, snapshot: before })
+
     await replaceSnapshot(snapshot)
-    set({ tasks: snapshot.tasks, projects: snapshot.projects, selectedTaskId: undefined })
+    set({
+      tasks: snapshot.tasks,
+      projects: snapshot.projects,
+      moments: snapshot.moments,
+      selectedTaskId: undefined,
+    })
+    set({
+      toast: {
+        message: '数据已导入',
+        actionLabel: '撤销',
+        onAction: async () => {
+          await replaceSnapshot(before)
+          set({
+            tasks: before.tasks,
+            projects: before.projects,
+            moments: before.moments,
+            selectedTaskId: undefined,
+          })
+        },
+      },
+    })
+  },
+  restoreSnapshot: async (snapshot) => {
+    await replaceSnapshot(snapshot)
+    set({
+      tasks: snapshot.tasks,
+      projects: snapshot.projects,
+      moments: snapshot.moments,
+      selectedTaskId: undefined,
+    })
   },
 }))
 
 export const defaultProjectId = DEFAULT_PROJECT_ID
+
+/** 整体导入前自动留存快照用的备份槽位 */
+export const PREIMPORT_BACKUP_ID = 'pre-import'

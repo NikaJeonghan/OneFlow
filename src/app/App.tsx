@@ -2,6 +2,7 @@ import { createHashRouter, Navigate, RouterProvider } from 'react-router-dom'
 import { AppShell } from '../components/AppShell'
 import { CalendarPage } from '../pages/CalendarPage'
 import { InboxPage } from '../pages/InboxPage'
+import { MomentsPage } from '../pages/MomentsPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 import { ProjectPage } from '../pages/ProjectPage'
 import { ProjectsPage } from '../pages/ProjectsPage'
@@ -18,6 +19,7 @@ const router = createHashRouter([
       { path: 'projects', element: <ProjectsPage /> },
       { path: 'projects/:projectId', element: <ProjectPage /> },
       { path: 'calendar', element: <CalendarPage /> },
+      { path: 'moments', element: <MomentsPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],

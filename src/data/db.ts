@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { OneFlowSnapshot, Project, Task } from './types'
+import type { Moment, MomentNote, OneFlowSnapshot, Project, SnapshotBackup, Task } from './types'
 
 interface AppMeta {
   key: string
@@ -9,6 +9,8 @@ interface AppMeta {
 class OneFlowDatabase extends Dexie {
   tasks!: EntityTable<Task, 'id'>
   projects!: EntityTable<Project, 'id'>
+  moments!: EntityTable<Moment, 'id'>
+  backups!: EntityTable<SnapshotBackup, 'id'>
   meta!: EntityTable<AppMeta, 'key'>
 
   constructor() {
@@ -18,35 +20,74 @@ class OneFlowDatabase extends Dexie {
       projects: 'id,updatedAt',
       meta: 'key',
     })
+    this.version(2).stores({
+      moments: 'id,capturedAt',
+    })
+    // 时刻升级为「一个锚点 + 多条备注」：旧的 note 字符串变成第一条备注
+    this.version(3).stores({ moments: 'id,capturedAt' }).upgrade(async (tx) => {
+      await tx.table('moments').toCollection().modify((raw: unknown) => {
+        const record = raw as { note?: string; capturedAt: string; notes?: MomentNote[] }
+        if (!record.notes && typeof record.note === 'string') {
+          record.notes = [{ id: makeNoteId(), text: record.note, createdAt: record.capturedAt }]
+          delete record.note
+        }
+      })
+    })
+    // 记录与备注拆开：原来第一条备注就是记录本身，其余备注原样保留
+    this.version(4).stores({ moments: 'id,capturedAt' }).upgrade(async (tx) => {
+      await tx.table('moments').toCollection().modify((raw: unknown) => {
+        const record = raw as { record?: string; note?: string; notes?: MomentNote[] }
+        if (typeof record.record === 'string') return
+        if (Array.isArray(record.notes)) {
+          record.record = record.notes[0]?.text ?? ''
+          record.notes = record.notes.slice(1)
+          delete record.note
+          return
+        }
+        if (typeof record.note === 'string') {
+          record.record = record.note
+          record.notes = []
+          delete record.note
+        }
+      })
+    })
+    // 自动备份单独放一张表：整体导入会清空数据表，但备份表不受影响
+    this.version(5).stores({ backups: 'id,savedAt' })
   }
+}
+
+function makeNoteId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
 export const db = new OneFlowDatabase()
 
 export const DEFAULT_PROJECT_ID = 'personal-plan'
 
-export async function initialiseDatabase(): Promise<{ tasks: Task[]; projects: Project[] }> {
+export async function initialiseDatabase(): Promise<{ tasks: Task[]; projects: Project[]; moments: Moment[] }> {
   const initialised = await db.meta.get('initialised')
+  const now = new Date().toISOString()
+  // 默认项目缺失就补回来：导入过空快照之后，空间里至少要有一个可用项目
+  if ((await db.projects.count()) === 0) {
+    await db.projects.add({
+      id: DEFAULT_PROJECT_ID,
+      name: '个人事务',
+      description: '日常计划、学习与生活事项',
+      color: '#2F7C65',
+      createdAt: now,
+      updatedAt: now,
+    })
+  }
   if (!initialised) {
-    const now = new Date().toISOString()
-    if ((await db.projects.count()) === 0) {
-      await db.projects.add({
-        id: DEFAULT_PROJECT_ID,
-        name: '个人事务',
-        description: '日常计划、学习与生活事项',
-        color: '#2F7C65',
-        createdAt: now,
-        updatedAt: now,
-      })
-    }
     await db.meta.put({ key: 'initialised', value: '1' })
   }
 
-  const [tasks, projects] = await Promise.all([
+  const [tasks, projects, moments] = await Promise.all([
     db.tasks.orderBy('updatedAt').reverse().toArray(),
     db.projects.orderBy('updatedAt').reverse().toArray(),
+    db.moments.orderBy('capturedAt').reverse().toArray(),
   ])
-  return { tasks, projects }
+  return { tasks, projects, moments }
 }
 
 export async function saveTask(task: Task): Promise<void> {
@@ -61,12 +102,34 @@ export async function saveProject(project: Project): Promise<void> {
   await db.projects.put(project)
 }
 
+export async function saveBackup(backup: SnapshotBackup): Promise<void> {
+  await db.backups.put(backup)
+}
+
+export async function readBackup(id: string): Promise<SnapshotBackup | undefined> {
+  return db.backups.get(id)
+}
+
+export async function removeBackup(id: string): Promise<void> {
+  await db.backups.delete(id)
+}
+
+export async function saveMoment(moment: Moment): Promise<void> {
+  await db.moments.put(moment)
+}
+
+export async function removeMoment(momentId: string): Promise<void> {
+  await db.moments.delete(momentId)
+}
+
 export async function replaceSnapshot(snapshot: OneFlowSnapshot): Promise<void> {
-  await db.transaction('rw', db.tasks, db.projects, async () => {
+  await db.transaction('rw', db.tasks, db.projects, db.moments, async () => {
     await db.tasks.clear()
     await db.projects.clear()
+    await db.moments.clear()
     if (snapshot.tasks.length) await db.tasks.bulkPut(snapshot.tasks)
     if (snapshot.projects.length) await db.projects.bulkPut(snapshot.projects)
+    if (snapshot.moments.length) await db.moments.bulkPut(snapshot.moments)
   })
 }
 
@@ -103,6 +166,67 @@ function isProject(value: unknown): value is Project {
   )
 }
 
+function isMomentNote(value: unknown): value is MomentNote {
+  if (!value || typeof value !== 'object') return false
+  const note = value as Partial<MomentNote>
+  return (
+    typeof note.id === 'string' &&
+    typeof note.text === 'string' &&
+    note.text.trim().length > 0 &&
+    typeof note.createdAt === 'string' &&
+    !Number.isNaN(Date.parse(note.createdAt))
+  )
+}
+
+function isMoment(value: unknown): value is Moment {
+  if (!value || typeof value !== 'object') return false
+  const moment = value as Partial<Moment>
+  return (
+    typeof moment.id === 'string' &&
+    typeof moment.record === 'string' &&
+    Array.isArray(moment.notes) &&
+    moment.notes.every(isMomentNote) &&
+    typeof moment.capturedAt === 'string' &&
+    !Number.isNaN(Date.parse(moment.capturedAt)) &&
+    typeof moment.createdAt === 'string' &&
+    typeof moment.updatedAt === 'string'
+  )
+}
+
+/**
+ * 把历史快照里的时刻升级成当前的「锚点 + 记录 + 备注」结构。
+ * 版本 2 只有一句 note，版本 3 的第一条备注就是记录本身。
+ *
+ * 按快照版本号判断，而不是靠字段是否齐全来猜，
+ * 否则版本 4 里 record 写错类型的记录会被悄悄当成版本 3 吞掉。
+ */
+function upgradeMoment(value: unknown, version: number): Moment {
+  const raw = value as {
+    id: string
+    record?: unknown
+    note?: unknown
+    notes?: unknown
+    capturedAt: string
+    createdAt: string
+    updatedAt: string
+  }
+  const base = { id: raw.id, capturedAt: raw.capturedAt, createdAt: raw.createdAt, updatedAt: raw.updatedAt }
+
+  if (version >= 4) {
+    // 保持原样交给校验，record 类型不对时直接判为不合法
+    return {
+      ...base,
+      record: raw.record as string,
+      notes: (Array.isArray(raw.notes) ? raw.notes : []) as MomentNote[],
+    }
+  }
+  if (version === 3) {
+    const notes = Array.isArray(raw.notes) ? (raw.notes as MomentNote[]) : []
+    return { ...base, record: notes[0]?.text ?? '', notes: notes.slice(1) }
+  }
+  return { ...base, record: typeof raw.note === 'string' ? raw.note : '', notes: [] }
+}
+
 export function parseSnapshot(raw: string): OneFlowSnapshot {
   let parsed: unknown
   try {
@@ -112,10 +236,30 @@ export function parseSnapshot(raw: string): OneFlowSnapshot {
   }
 
   if (!parsed || typeof parsed !== 'object') throw new Error('文件结构不正确')
-  const candidate = parsed as Partial<OneFlowSnapshot>
-  if (candidate.version !== 1) throw new Error('不支持该 OneFlow 数据版本')
+  const candidate = parsed as {
+    version?: number
+    exportedAt?: string
+    tasks?: unknown
+    projects?: unknown
+    moments?: unknown
+  }
+  // 版本 1 没有时刻，版本 2 的一句 note 和版本 3 的第一条备注都要往上升级
+  if (candidate.version !== 1 && candidate.version !== 2 && candidate.version !== 3 && candidate.version !== 4) {
+    throw new Error('不支持该 OneFlow 数据版本')
+  }
   if (!Array.isArray(candidate.tasks) || !candidate.tasks.every(isTask)) throw new Error('任务数据格式不正确')
   if (!Array.isArray(candidate.projects) || !candidate.projects.every(isProject)) throw new Error('项目数据格式不正确')
 
-  return candidate as OneFlowSnapshot
+  const rawMoments = candidate.version === 1 ? [] : candidate.moments ?? []
+  if (!Array.isArray(rawMoments)) throw new Error('时刻数据格式不正确')
+  const moments = rawMoments.map((raw) => upgradeMoment(raw, candidate.version as number))
+  if (!moments.every(isMoment)) throw new Error('时刻数据格式不正确')
+
+  return {
+    version: 4,
+    exportedAt: candidate.exportedAt ?? new Date().toISOString(),
+    tasks: candidate.tasks as Task[],
+    projects: candidate.projects as Project[],
+    moments,
+  }
 }

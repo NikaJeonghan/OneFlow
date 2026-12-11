@@ -7,11 +7,13 @@ import {
   Search,
   Settings,
   Sun,
+  Timer,
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { formatChineseDate, todayKey, toDateKey } from '../lib/date'
+import { LiveClock } from './LiveClock'
 import { useOneFlowStore } from '../store/useOneFlowStore'
 import { QuickCapture } from './QuickCapture'
 import { SearchPalette } from './SearchPalette'
@@ -23,6 +25,7 @@ const navItems = [
   { to: '/inbox', label: '收件箱', icon: Inbox },
   { to: '/projects', label: '项目', icon: FolderKanban },
   { to: '/calendar', label: '日历', icon: CalendarDays },
+  { to: '/moments', label: '时刻', icon: Timer },
 ]
 
 function Navigation({ onNavigate }: { onNavigate?: () => void }) {
@@ -54,6 +57,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
 export function AppShell() {
   const initialise = useOneFlowStore((state) => state.initialise)
   const ready = useOneFlowStore((state) => state.ready)
+  const error = useOneFlowStore((state) => state.error)
+  const retryInitialise = useOneFlowStore((state) => state.retryInitialise)
   const tasks = useOneFlowStore((state) => state.tasks)
   const [searchOpen, setSearchOpen] = useState(false)
   const today = todayKey()
@@ -81,6 +86,18 @@ export function AppShell() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  if (error) {
+    return (
+      <div className="boot-screen boot-error">
+        <span className="brand-mark large" aria-hidden="true"><i /></span>
+        <p>无法读取本地数据</p>
+        <small>{error}</small>
+        <button className="button" onClick={() => void retryInitialise()}>重试</button>
+        <em>如果反复失败，可以先到「设置与数据」导出备份，再清理浏览器数据。</em>
+      </div>
+    )
+  }
 
   if (!ready) {
     return (
@@ -124,6 +141,7 @@ export function AppShell() {
         <header className="topbar">
           <button className="mobile-menu icon-button" aria-label="打开菜单" onClick={() => setMobileMenuOpen(true)}><Menu size={21} /></button>
           <div className="topbar-date">{formatChineseDate()}</div>
+          <LiveClock variant="inline" />
           <button className="search-trigger" onClick={() => setSearchOpen(true)}>
             <Search size={17} />
             <span>搜索或跳转</span>
