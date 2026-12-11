@@ -1,12 +1,11 @@
-import { Copy, Download, Eye, History, Sparkles } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { History, Sparkles } from 'lucide-react'
+import { useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { LiveClock } from '../components/LiveClock'
 import { MomentComposer } from '../components/MomentComposer'
 import { MomentEntry } from '../components/MomentEntry'
 import { formatChineseDate, todayKey, toDateKey } from '../lib/date'
-import { formatDayLog, groupMomentsByDate } from '../lib/clock'
-import { downloadText, writeToClipboard } from '../lib/clipboard'
+import { groupMomentsByDate } from '../lib/clock'
 import { useOneFlowStore } from '../store/useOneFlowStore'
 
 export function MomentsPage() {
@@ -15,33 +14,6 @@ export function MomentsPage() {
   const today = todayKey()
   const todayCount = moments.filter((moment) => toDateKey(new Date(moment.capturedAt)) === today).length
   const noteCount = moments.reduce((total, moment) => total + moment.notes.length, 0)
-
-  const showToast = useOneFlowStore((state) => state.showToast)
-  const [logDate, setLogDate] = useState(today)
-  const [showLog, setShowLog] = useState(false)
-  const dayMoments = useMemo(
-    () => moments.filter((moment) => toDateKey(new Date(moment.capturedAt)) === logDate),
-    [moments, logDate],
-  )
-  const logText = useMemo(() => formatDayLog(logDate, dayMoments), [logDate, dayMoments])
-
-  async function copyDayLog() {
-    if (!logText) {
-      showToast({ message: '这一天还没有记录' })
-      return
-    }
-    const ok = await writeToClipboard(logText)
-    showToast({ message: ok ? `已复制 ${logDate} 的日志（${dayMoments.length} 条）` : '复制失败，请手动选择文本' })
-  }
-
-  function downloadDayLog() {
-    if (!logText) {
-      showToast({ message: '这一天还没有记录' })
-      return
-    }
-    downloadText(`oneflow-${logDate}-日志.txt`, logText)
-    showToast({ message: '日志已下载' })
-  }
 
   // 从搜索结果跳过来时，定位并高亮那一条时刻
   const [searchParams] = useSearchParams()
@@ -81,30 +53,6 @@ export function MomentsPage() {
 
       <MomentComposer />
 
-      <section className="moments-toolbar">
-        <div className="moments-toolbar-date">
-          <input
-            type="date"
-            value={logDate}
-            aria-label="选择要导出的日期"
-            onChange={(event) => setLogDate(event.target.value || today)}
-          />
-          <span>共 {dayMoments.length} 条</span>
-        </div>
-        <div className="moments-toolbar-actions">
-          <button className="button" onClick={() => setShowLog((value) => !value)}>
-            <Eye size={15} /> {showLog ? '收起' : '预览'}
-          </button>
-          <button className="button" onClick={downloadDayLog}><Download size={15} /> 下载</button>
-          <button className="button button-primary" onClick={() => void copyDayLog()}>
-            <Copy size={15} /> 导出当天日志
-          </button>
-        </div>
-      </section>
-
-      {showLog && (
-        <pre className="moments-log-preview">{logText || '这一天还没有记录'}</pre>
-      )}
 
       <section className="moments-timeline">
         <div className="section-heading">

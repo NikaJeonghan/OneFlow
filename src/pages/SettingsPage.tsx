@@ -5,6 +5,7 @@ import { parseSnapshot, readBackup } from '../data/db'
 import type { OneFlowSnapshot, SnapshotBackup, TrashEntry } from '../data/types'
 import { formatRelativeTime } from '../lib/clock'
 import { AutoBackupCard } from '../components/AutoBackupCard'
+import { DayLogCard } from '../components/DayLogCard'
 
 const TRASH_KIND_LABELS: Record<TrashEntry['kind'], string> = {
   task: '任务',
@@ -103,7 +104,12 @@ export function SettingsPage() {
           <span className="eyebrow">当前空间</span>
           <h2>{tasks.length} 个任务，{projects.length} 个项目</h2>
           <p>{moments.length} 条时刻记录随任务一起保存在本机，导出时会一并带走。</p>
-          <div className="settings-stat-row"><span><HardDrive size={15} /> IndexedDB</span><span><ShieldCheck size={15} /> 仅存于本机</span></div>
+          <div className="settings-card-foot">
+            <div className="settings-stat-row">
+              <span><HardDrive size={15} /> IndexedDB</span>
+              <span><ShieldCheck size={15} /> 仅存于本机</span>
+            </div>
+          </div>
         </article>
 
         <article className="settings-card">
@@ -111,7 +117,9 @@ export function SettingsPage() {
           <span className="eyebrow">备份</span>
           <h2>导出完整数据</h2>
           <p>生成可读的 JSON 文件，包含任务、项目、时刻和所有计划信息。</p>
-          <button className="button button-primary" onClick={exportData}><Download size={16} /> 导出 JSON</button>
+          <div className="settings-card-foot">
+            <button className="button button-primary" onClick={exportData}><Download size={16} /> 导出 JSON</button>
+          </div>
         </article>
 
         <article className="settings-card">
@@ -155,25 +163,30 @@ export function SettingsPage() {
                   if (file) void importData(file)
                 }}
               />
-              <button className="button" onClick={() => fileRef.current?.click()}>
-                <FileCheck2 size={16} /> 选择 JSON 文件
-              </button>
+              {backup && (
+                <div className="local-backup">
+                  <HardDrive size={15} />
+                  <span>导入前的自动备份 · {formatBackupTime(backup.savedAt)}</span>
+                  <button className="button button-small" onClick={() => void restoreFromBackup()}>恢复</button>
+                </div>
+              )}
             </>
           )}
 
-          {backup && !pending && (
-            <div className="local-backup">
-              <HardDrive size={15} />
-              <span>导入前的自动备份 · {formatBackupTime(backup.savedAt)}</span>
-              <button className="button button-small" onClick={() => void restoreFromBackup()}>恢复</button>
-            </div>
-          )}
-
-          {message && <p className={message.startsWith('导入成功') ? 'inline-message success' : 'inline-message error'}>{message}</p>}
+          <div className="settings-card-foot">
+            {!incoming && (
+              <button className="button" onClick={() => fileRef.current?.click()}>
+                <FileCheck2 size={16} /> 选择 JSON 文件
+              </button>
+            )}
+            {message && (
+              <p className={message.startsWith('导入成功') ? 'inline-message success' : 'inline-message error'}>{message}</p>
+            )}
+          </div>
         </article>
-      </section>
 
-      <section className="settings-grid">
+        <DayLogCard />
+
         <AutoBackupCard />
 
         <article className="settings-card trash-card">
@@ -204,7 +217,9 @@ export function SettingsPage() {
           )}
 
           {trash.length > 0 && (
-            <button className="button button-danger-ghost" onClick={() => void emptyTrash()}>清空回收站</button>
+            <div className="settings-card-foot">
+              <button className="button button-danger-ghost" onClick={() => void emptyTrash()}>清空回收站</button>
+            </div>
           )}
         </article>
       </section>

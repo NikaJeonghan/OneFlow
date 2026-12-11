@@ -30,15 +30,19 @@ export function AutoBackupCard() {
       )}
 
       {backupState === 'off' && (
-        <button className="button button-primary" onClick={() => void chooseBackupDir()}>
-          <FolderOpen size={16} /> 选择备份文件夹
-        </button>
+        <div className="settings-card-foot">
+          <button className="button button-primary" onClick={() => void chooseBackupDir()}>
+            <FolderOpen size={16} /> 选择备份文件夹
+          </button>
+        </div>
       )}
 
       {backupState === 'needs-permission' && (
         <>
           <p className="backup-note">浏览器重启后需要重新授权，才能继续写入「{backupDirName}」。</p>
-          <button className="button button-primary" onClick={() => void grantBackupPermission()}>重新授权</button>
+          <div className="settings-card-foot">
+            <button className="button button-primary" onClick={() => void grantBackupPermission()}>重新授权</button>
+          </div>
         </>
       )}
 
@@ -51,7 +55,9 @@ export function AutoBackupCard() {
               {lastBackupAt ? `上次备份 ${formatRelativeTime(lastBackupAt)}` : '等待首次写入'}
             </span>
           </div>
-          <button className="button" onClick={() => void disableBackup()}>停止自动备份</button>
+          <div className="settings-card-foot">
+            <button className="button" onClick={() => void disableBackup()}>停止自动备份</button>
+          </div>
         </>
       )}
     </article>
