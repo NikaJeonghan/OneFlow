@@ -44,7 +44,7 @@ OneFlow 把两件事放进同一个空间 —— 任务负责推进，时刻负�
 
 ## 快速开始
 
-需要 Node.js 20+ 和 pnpm。
+需要 Node.js 20.19+ 或 22.12+（Vite 7 的要求）和 pnpm。
 
 ```bash
 pnpm install
