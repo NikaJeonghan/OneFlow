@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatClockTime, formatFullTimestamp, formatMomentForCopy, formatRelativeTime, groupMomentsByDate } from './clock'
+import { formatClockTime, formatDayLog, formatFullTimestamp, formatMomentForCopy, formatRelativeTime, groupMomentsByDate } from './clock'
 import type { Moment } from '../data/types'
 
 function makeMoment(id: string, capturedAt: string, note = '备注'): Moment {
@@ -95,7 +95,7 @@ describe('formatMomentForCopy', () => {
     expect(formatMomentForCopy(moment)).toBe('2026-12-09 15:37:57')
   })
 
-  it('把备注按各自时刻缩进列出', () => {
+  it('用 · 标记备注，不靠缩进表达层级', () => {
     const moment: Moment = {
       id: 'm-1',
       record: '开会开始',
@@ -108,7 +108,7 @@ describe('formatMomentForCopy', () => {
       updatedAt: anchor,
     }
     expect(formatMomentForCopy(moment)).toBe(
-      '2026-12-09 15:37:57 开会开始\n  15:38:55 第一条备注\n  15:38:56 第二条备注',
+      '2026-12-09 15:37:57 开会开始\n· 15:38:55 第一条备注\n· 15:38:56 第二条备注',
     )
   })
 
@@ -122,7 +122,46 @@ describe('formatMomentForCopy', () => {
       updatedAt: anchor,
     }
     expect(formatMomentForCopy(moment)).toBe(
-      '2026-12-09 15:37:57 开了一天会\n  12-10 09:15:22 第二天的补充',
+      '2026-12-09 15:37:57 开了一天会\n· 12-10 09:15:22 第二天的补充',
     )
+  })
+
+  it('不带日期时只给时分秒', () => {
+    const moment: Moment = {
+      id: 'm-1',
+      record: '开会开始',
+      notes: [],
+      capturedAt: anchor,
+      createdAt: anchor,
+      updatedAt: anchor,
+    }
+    expect(formatMomentForCopy(moment, { withDate: false })).toBe('15:37:57 开会开始')
+  })
+})
+
+describe('formatDayLog', () => {
+  const morning = '2026-12-09T01:15:22.000Z'
+  const evening = '2026-12-09T07:37:57.000Z'
+
+  it('把当天的时刻按时间顺序串起来', () => {
+    const log = formatDayLog('2026-12-09', [
+      {
+        id: 'm-2', record: '开会开始', notes: [],
+        capturedAt: evening, createdAt: evening, updatedAt: evening,
+      },
+      {
+        id: 'm-1', record: '和客户确认了排期', notes: [],
+        capturedAt: morning, createdAt: morning, updatedAt: morning,
+      },
+    ])
+    expect(log).toBe(
+      '2026-12-09 今日时刻（2 条）\n\n' +
+      '09:15:22 和客户确认了排期\n\n' +
+      '15:37:57 开会开始',
+    )
+  })
+
+  it('没有记录时返回空字符串', () => {
+    expect(formatDayLog('2026-12-09', [])).toBe('')
   })
 })

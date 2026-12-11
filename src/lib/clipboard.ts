@@ -26,3 +26,13 @@ export async function writeToClipboard(text: string): Promise<boolean> {
     }
   }
 }
+
+/** 把一段文本存成文件下载 */
+export function downloadText(filename: string, text: string, mime = 'text/plain'): void {
+  const url = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
+}

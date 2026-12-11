@@ -153,7 +153,7 @@ describe('MomentEntry 的复制', () => {
       fireEvent.click(screen.getByRole('button', { name: '复制时刻与内容' }))
     })
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-      `${formatFullTimestamp(new Date(ANCHOR))} 开会开始\n  ${formatMomentTime(LATER)} 结论：下周交付`,
+      `${formatFullTimestamp(new Date(ANCHOR))} 开会开始\n· ${formatMomentTime(LATER)} 结论：下周交付`,
     )
   })
 })

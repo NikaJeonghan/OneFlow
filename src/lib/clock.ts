@@ -54,23 +54,39 @@ export function formatRelativeTime(capturedAt: string, now: Date = new Date()): 
 /**
  * 复制「时刻 + 内容」用的文本。
  *
- * 第一行是时间锚点加记录正文；下面的备注按各自时刻缩进列出，
- * 跨天的备注会带上日期，避免只显示时分秒造成歧义。
+ * 刻意不靠缩进表达层级：缩进在聊天框、Markdown 列表、单行输入框里
+ * 会被吃掉或重排，粘过去就散了。改用 · 显式标记，每行自带时间，
+ * 这样即使被拆成单行也读得懂。
  */
-export function formatMomentForCopy(moment: Moment): string {
+export function formatMomentForCopy(moment: Moment, options?: { withDate?: boolean }): string {
+  const withDate = options?.withDate ?? true
   const anchor = new Date(moment.capturedAt)
-  const lines: string[] = []
-  lines.push(moment.record ? `${formatFullTimestamp(anchor)} ${moment.record}` : formatFullTimestamp(anchor))
-
   const anchorDay = toDateKey(anchor)
+  const head = withDate ? formatFullTimestamp(anchor) : formatClockTime(anchor)
+  const lines: string[] = [moment.record ? `${head} ${moment.record}` : head]
+
   for (const note of moment.notes) {
     const at = new Date(note.createdAt)
     const stamp = toDateKey(at) === anchorDay
       ? formatClockTime(at)
       : `${toDateKey(at).slice(5)} ${formatClockTime(at)}`
-    lines.push(`  ${stamp} ${note.text}`)
+    lines.push(`· ${stamp} ${note.text}`)
   }
   return lines.join('\n')
+}
+
+/**
+ * 导出某一天的日志：把当天的时刻按同一套格式串起来，中间空一行。
+ * 顶部带日期，所以每条时刻内部只需要时分秒。
+ */
+export function formatDayLog(dateKey: string, moments: Moment[]): string {
+  if (moments.length === 0) return ''
+  const header = `${dateKey} 今日时刻（${moments.length} 条）`
+  const body = [...moments]
+    .sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))
+    .map((moment) => formatMomentForCopy(moment, { withDate: false }))
+    .join('\n\n')
+  return `${header}\n\n${body}`
 }
 
 export interface MomentGroup {
