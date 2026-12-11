@@ -92,7 +92,18 @@ export function CalendarPage() {
                   if (task) void schedule(task, key)
                 }}
               >
-                <header><span>{format(day, 'EEE', { locale: zhCN })}</span><strong>{format(day, 'd')}</strong>{isCurrent && <em>今天</em>}{completedToday > 0 && <small>完成 {completedToday}</small>}</header>
+                <header>
+                  <div className="week-day-date">
+                    <span>{format(day, 'EEE', { locale: zhCN })}</span>
+                    <strong>{format(day, 'd')}</strong>
+                  </div>
+                  {(isCurrent || completedToday > 0) && (
+                    <div className="week-day-meta">
+                      {isCurrent && <em>今天</em>}
+                      {completedToday > 0 && <small>完成 {completedToday}</small>}
+                    </div>
+                  )}
+                </header>
                 <div className="week-day-tasks">
                   {dayTasks.map((task) => (
                     <button className="calendar-task" key={task.id} onClick={() => selectTask(task.id)}>
