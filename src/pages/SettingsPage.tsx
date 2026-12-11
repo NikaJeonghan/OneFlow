@@ -1,8 +1,23 @@
-import { ArrowRight, Database, Download, FileCheck2, HardDrive, Info, ShieldCheck, Upload } from 'lucide-react'
+import { ArrowRight, Database, Download, FileCheck2, HardDrive, Info, RotateCcw, ShieldCheck, Trash2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { PREIMPORT_BACKUP_ID, useOneFlowStore } from '../store/useOneFlowStore'
 import { parseSnapshot, readBackup } from '../data/db'
-import type { OneFlowSnapshot, SnapshotBackup } from '../data/types'
+import type { OneFlowSnapshot, SnapshotBackup, TrashEntry } from '../data/types'
+import { formatRelativeTime } from '../lib/clock'
+import { AutoBackupCard } from '../components/AutoBackupCard'
+
+const TRASH_KIND_LABELS: Record<TrashEntry['kind'], string> = {
+  task: '任务',
+  moment: '时刻',
+  momentNote: '备注',
+}
+
+function describeTrashEntry(entry: TrashEntry): string {
+  if (entry.task) return entry.task.title
+  if (entry.moment) return entry.moment.record || '（只有时间点）'
+  if (entry.note) return entry.note.text
+  return '（内容已丢失）'
+}
 
 function formatBackupTime(iso: string): string {
   const date = new Date(iso)
@@ -18,6 +33,9 @@ export function SettingsPage() {
   const snapshot = useOneFlowStore((state) => state.snapshot)
   const importSnapshot = useOneFlowStore((state) => state.importSnapshot)
   const restoreSnapshot = useOneFlowStore((state) => state.restoreSnapshot)
+  const trash = useOneFlowStore((state) => state.trash)
+  const restoreTrash = useOneFlowStore((state) => state.restoreTrash)
+  const emptyTrash = useOneFlowStore((state) => state.emptyTrash)
   const showToast = useOneFlowStore((state) => state.showToast)
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState<{ snapshot: OneFlowSnapshot; fileName: string } | null>(null)
@@ -152,6 +170,42 @@ export function SettingsPage() {
           )}
 
           {message && <p className={message.startsWith('导入成功') ? 'inline-message success' : 'inline-message error'}>{message}</p>}
+        </article>
+      </section>
+
+      <section className="settings-grid">
+        <AutoBackupCard />
+
+        <article className="settings-card trash-card">
+          <div className="settings-icon"><Trash2 size={22} /></div>
+          <span className="eyebrow">回收站</span>
+          <h2>最近删除</h2>
+          <p>删除的内容会在这里保留一段时间，随时可以放回去。超过 100 条或 30 天的会被自动清理。</p>
+
+          {trash.length === 0 ? (
+            <p className="trash-empty">回收站是空的。</p>
+          ) : (
+            <ul className="trash-list">
+              {trash.slice(0, 8).map((entry) => (
+                <li key={entry.id}>
+                  <span className="trash-kind">{TRASH_KIND_LABELS[entry.kind]}</span>
+                  <span className="trash-text">{describeTrashEntry(entry)}</span>
+                  <span className="trash-ago">{formatRelativeTime(entry.deletedAt)}</span>
+                  <button
+                    className="button button-small"
+                    onClick={() => void restoreTrash(entry.id)}
+                    aria-label={`放回${TRASH_KIND_LABELS[entry.kind]}`}
+                  >
+                    <RotateCcw size={12} /> 放回
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {trash.length > 0 && (
+            <button className="button button-danger-ghost" onClick={() => void emptyTrash()}>清空回收站</button>
+          )}
         </article>
       </section>
 

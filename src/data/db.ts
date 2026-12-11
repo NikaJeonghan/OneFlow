@@ -1,9 +1,10 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { Moment, MomentNote, OneFlowSnapshot, Project, SnapshotBackup, Task } from './types'
+import type { Moment, MomentNote, OneFlowSnapshot, Project, SnapshotBackup, Task, TrashEntry } from './types'
 
 interface AppMeta {
   key: string
-  value: string
+  /** 目录句柄这类对象也能存，IndexedDB 接受任何可结构化克隆的值 */
+  value: unknown
 }
 
 class OneFlowDatabase extends Dexie {
@@ -11,6 +12,7 @@ class OneFlowDatabase extends Dexie {
   projects!: EntityTable<Project, 'id'>
   moments!: EntityTable<Moment, 'id'>
   backups!: EntityTable<SnapshotBackup, 'id'>
+  trash!: EntityTable<TrashEntry, 'id'>
   meta!: EntityTable<AppMeta, 'key'>
 
   constructor() {
@@ -53,6 +55,8 @@ class OneFlowDatabase extends Dexie {
     })
     // 自动备份单独放一张表：整体导入会清空数据表，但备份表不受影响
     this.version(5).stores({ backups: 'id,savedAt' })
+    // 回收站同理：删除只是标记，数据仍在，随时可以放回去
+    this.version(6).stores({ trash: 'id,kind,deletedAt' })
   }
 }
 
@@ -64,7 +68,7 @@ export const db = new OneFlowDatabase()
 
 export const DEFAULT_PROJECT_ID = 'personal-plan'
 
-export async function initialiseDatabase(): Promise<{ tasks: Task[]; projects: Project[]; moments: Moment[] }> {
+export async function initialiseDatabase(): Promise<{ tasks: Task[]; projects: Project[]; moments: Moment[]; trash: TrashEntry[] }> {
   const initialised = await db.meta.get('initialised')
   const now = new Date().toISOString()
   // 默认项目缺失就补回来：导入过空快照之后，空间里至少要有一个可用项目
@@ -82,12 +86,13 @@ export async function initialiseDatabase(): Promise<{ tasks: Task[]; projects: P
     await db.meta.put({ key: 'initialised', value: '1' })
   }
 
-  const [tasks, projects, moments] = await Promise.all([
+  const [tasks, projects, moments, trash] = await Promise.all([
     db.tasks.orderBy('updatedAt').reverse().toArray(),
     db.projects.orderBy('updatedAt').reverse().toArray(),
     db.moments.orderBy('capturedAt').reverse().toArray(),
+    db.trash.orderBy('deletedAt').reverse().toArray(),
   ])
-  return { tasks, projects, moments }
+  return { tasks, projects, moments, trash }
 }
 
 export async function saveTask(task: Task): Promise<void> {
@@ -114,6 +119,39 @@ export async function removeBackup(id: string): Promise<void> {
   await db.backups.delete(id)
 }
 
+export async function readMeta<T>(key: string): Promise<T | undefined> {
+  const row = await db.meta.get(key)
+  return row?.value as T | undefined
+}
+
+export async function writeMeta(key: string, value: unknown): Promise<void> {
+  await db.meta.put({ key, value })
+}
+
+export async function removeMeta(key: string): Promise<void> {
+  await db.meta.delete(key)
+}
+
+export async function saveTrash(entry: TrashEntry): Promise<void> {
+  await db.trash.put(entry)
+}
+
+export async function readTrash(id: string): Promise<TrashEntry | undefined> {
+  return db.trash.get(id)
+}
+
+export async function readAllTrash(): Promise<TrashEntry[]> {
+  return db.trash.orderBy('deletedAt').reverse().toArray()
+}
+
+export async function removeTrash(id: string): Promise<void> {
+  await db.trash.delete(id)
+}
+
+export async function clearTrash(): Promise<void> {
+  await db.trash.clear()
+}
+
 export async function saveMoment(moment: Moment): Promise<void> {
   await db.moments.put(moment)
 }
@@ -123,10 +161,12 @@ export async function removeMoment(momentId: string): Promise<void> {
 }
 
 export async function replaceSnapshot(snapshot: OneFlowSnapshot): Promise<void> {
-  await db.transaction('rw', db.tasks, db.projects, db.moments, async () => {
+  await db.transaction('rw', db.tasks, db.projects, db.moments, db.trash, async () => {
     await db.tasks.clear()
     await db.projects.clear()
     await db.moments.clear()
+    // 回收站里的条目指向旧数据，整体替换后已经没有意义
+    await db.trash.clear()
     if (snapshot.tasks.length) await db.tasks.bulkPut(snapshot.tasks)
     if (snapshot.projects.length) await db.projects.bulkPut(snapshot.projects)
     if (snapshot.moments.length) await db.moments.bulkPut(snapshot.moments)

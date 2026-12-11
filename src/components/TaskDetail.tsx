@@ -10,7 +10,6 @@ export function TaskDetail() {
   const selectTask = useOneFlowStore((state) => state.selectTask)
   const updateTask = useOneFlowStore((state) => state.updateTask)
   const deleteTask = useOneFlowStore((state) => state.deleteTask)
-  const showToast = useOneFlowStore((state) => state.showToast)
   const task = tasks.find((item) => item.id === selectedTaskId)
   const [draft, setDraft] = useState<Task | undefined>(task)
   const [tagText, setTagText] = useState(task?.tags.join(', ') ?? '')
@@ -168,8 +167,8 @@ export function TaskDetail() {
           <button
             className="button button-danger-ghost"
             onClick={() => {
+              // 删除后的撤销提示由 store 统一提供，这里不再重复弹一次
               void deleteTask(task.id)
-              showToast({ message: '任务已删除', actionLabel: '可在提示中撤销' })
             }}
           >
             <Trash2 size={16} /> 删除

@@ -63,6 +63,25 @@ export interface OneFlowSnapshot {
   moments: Moment[]
 }
 
+export type TrashKind = 'task' | 'moment' | 'momentNote'
+
+/**
+ * 回收站里的一条记录。
+ *
+ * 删除只是标记，数据还在，于是可以随时放回去 ——
+ * toast 上的撤销只有几秒，这里才是长期的后悔药。
+ */
+export interface TrashEntry {
+  id: string
+  kind: TrashKind
+  deletedAt: string
+  /** 删的是时刻下的备注时，记下它原来属于哪条时刻 */
+  parentId?: string
+  task?: Task
+  moment?: Moment
+  note?: MomentNote
+}
+
 /**
  * 某次危险操作（目前是整体导入）之前自动留存的快照。
  * 放在独立的表里，所以即使数据表被清空，它也还在。

@@ -37,6 +37,15 @@ export function TodayPage() {
     ? Math.round((completedToday.length / (totalForToday + completedToday.length)) * 100)
     : 0
   const inboxCount = tasks.filter((task) => task.status === 'inbox').length
+  // 已完成的任务如果不在项目看板里就没人看得见了，这里留一个回顾入口
+  const recentlyDone = useMemo(
+    () =>
+      [...tasks]
+        .filter((task) => task.status === 'done' && task.completedAt)
+        .sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''))
+        .slice(0, 5),
+    [tasks],
+  )
 
   function projectFor(task: Task) {
     return projects.find((project) => project.id === task.projectId)
@@ -113,6 +122,20 @@ export function TodayPage() {
           )}
         </aside>
       </section>
+
+      {recentlyDone.length > 0 && (
+        <section className="today-overview today-done">
+          <div className="section-heading">
+            <div><span className="section-kicker"><CheckCircle2 size={14} /> 回顾</span><h2>最近完成</h2></div>
+            <span className="section-caption">点左侧圆圈可以重新打开</span>
+          </div>
+          <div className="overview-list">
+            {recentlyDone.map((task) => (
+              <TaskRow key={task.id} task={task} project={projectFor(task)} onOpen={() => selectTask(task.id)} />
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="today-overview">
         <div className="section-heading">

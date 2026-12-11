@@ -11,8 +11,10 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { formatChineseDate, todayKey, toDateKey } from '../lib/date'
+import { ErrorBoundary } from './ErrorBoundary'
+import { useAutoBackup } from '../lib/useAutoBackup'
 import { LiveClock } from './LiveClock'
 import { useOneFlowStore } from '../store/useOneFlowStore'
 import { QuickCapture } from './QuickCapture'
@@ -66,6 +68,8 @@ export function AppShell() {
   const completedToday = tasks.filter((task) => task.status === 'done' && task.completedAt && toDateKey(new Date(task.completedAt)) === today).length
   const todayProgress = plannedToday.size + completedToday ? Math.round((completedToday / (plannedToday.size + completedToday)) * 100) : 0
   const [captureOpen, setCaptureOpen] = useState(false)
+  const location = useLocation()
+  useAutoBackup()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   useEffect(() => {
@@ -150,7 +154,11 @@ export function AppShell() {
           <button className="icon-button top-add" aria-label="快速记录" onClick={() => setCaptureOpen(true)}><Plus size={20} /></button>
         </header>
 
-        <main className="content"><Outlet /></main>
+        <main className="content">
+          <ErrorBoundary resetKey={location.pathname}>
+            <Outlet />
+          </ErrorBoundary>
+        </main>
       </div>
 
       <nav className="mobile-nav" aria-label="移动端导航">

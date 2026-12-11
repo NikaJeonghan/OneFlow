@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { saveBackup } = vi.hoisted(() => ({ saveBackup: vi.fn() }))
+const { saveBackup, trashStore } = vi.hoisted(() => ({
+  saveBackup: vi.fn(),
+  trashStore: new Map<string, { id: string; deletedAt: string }>(),
+}))
 
 vi.mock('../data/db', () => ({
   DEFAULT_PROJECT_ID: 'personal-plan',
-  initialiseDatabase: async () => ({ tasks: [], projects: [], moments: [] }),
+  initialiseDatabase: async () => ({ tasks: [], projects: [], moments: [], trash: [] }),
   saveTask: async () => {},
   removeTask: async () => {},
   saveProject: async () => {},
@@ -14,13 +17,22 @@ vi.mock('../data/db', () => ({
   saveBackup: async (backup: unknown) => { saveBackup(backup) },
   readBackup: async () => undefined,
   removeBackup: async () => {},
+  saveTrash: async (entry: { id: string; deletedAt: string }) => { trashStore.set(entry.id, entry) },
+  readTrash: async (id: string) => trashStore.get(id),
+  readAllTrash: async () => [...trashStore.values()].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt)),
+  removeTrash: async (id: string) => { trashStore.delete(id) },
+  clearTrash: async () => { trashStore.clear() },
+  readMeta: async () => undefined,
+  writeMeta: async () => {},
+  removeMeta: async () => {},
 }))
 
 const { useOneFlowStore } = await import('./useOneFlowStore')
 
 beforeEach(() => {
   saveBackup.mockReset()
-  useOneFlowStore.setState({ tasks: [], moments: [], toast: undefined, appendMode: false })
+  trashStore.clear()
+  useOneFlowStore.setState({ tasks: [], moments: [], trash: [], toast: undefined, appendMode: false })
 })
 
 describe('时刻与记录', () => {
@@ -172,5 +184,73 @@ describe('整体导入', () => {
     const backup = { version: 4 as const, exportedAt: 'x', tasks: [], projects: [], moments: [] }
     await useOneFlowStore.getState().restoreSnapshot(backup)
     expect(useOneFlowStore.getState().tasks).toHaveLength(0)
+  })
+})
+describe('回收站', () => {
+  it('删除的任务进入回收站，而不是直接消失', async () => {
+    const task = await useOneFlowStore.getState().createTask({ title: '误删的任务' })
+    await useOneFlowStore.getState().deleteTask(task.id)
+
+    expect(useOneFlowStore.getState().tasks).toHaveLength(0)
+    expect(useOneFlowStore.getState().trash).toHaveLength(1)
+    expect(useOneFlowStore.getState().trash[0].kind).toBe('task')
+    expect(useOneFlowStore.getState().trash[0].task?.title).toBe('误删的任务')
+  })
+
+  it('很久之后仍然能把回收站里的任务放回去', async () => {
+    const task = await useOneFlowStore.getState().createTask({ title: '误删的任务' })
+    await useOneFlowStore.getState().deleteTask(task.id)
+
+    const entryId = useOneFlowStore.getState().trash[0].id
+    await useOneFlowStore.getState().restoreTrash(entryId)
+
+    expect(useOneFlowStore.getState().tasks).toHaveLength(1)
+    expect(useOneFlowStore.getState().tasks[0].title).toBe('误删的任务')
+    expect(useOneFlowStore.getState().trash).toHaveLength(0)
+  })
+
+  it('toast 上的撤销与回收站恢复走同一条路径', async () => {
+    const task = await useOneFlowStore.getState().createTask({ title: '撤销用' })
+    await useOneFlowStore.getState().deleteTask(task.id)
+
+    await useOneFlowStore.getState().toast?.onAction?.()
+
+    expect(useOneFlowStore.getState().tasks).toHaveLength(1)
+    expect(useOneFlowStore.getState().trash).toHaveLength(0)
+  })
+
+  it('删除的时刻可以放回去', async () => {
+    const moment = await useOneFlowStore.getState().createMoment({ text: '误删的时刻' })
+    await useOneFlowStore.getState().deleteMoment(moment.id)
+
+    expect(useOneFlowStore.getState().moments).toHaveLength(0)
+    expect(useOneFlowStore.getState().trash[0].kind).toBe('moment')
+
+    await useOneFlowStore.getState().restoreTrash(useOneFlowStore.getState().trash[0].id)
+    expect(useOneFlowStore.getState().moments).toHaveLength(1)
+    expect(useOneFlowStore.getState().moments[0].record).toBe('误删的时刻')
+  })
+
+  it('删除的备注会回到它原来的时刻下', async () => {
+    const moment = await useOneFlowStore.getState().createMoment({ text: '一条时刻' })
+    await useOneFlowStore.getState().addMomentNote(moment.id, '被删的备注')
+    const note = useOneFlowStore.getState().moments[0].notes[0]
+
+    await useOneFlowStore.getState().deleteMomentNote(moment.id, note.id)
+    expect(useOneFlowStore.getState().moments[0].notes).toHaveLength(0)
+    expect(useOneFlowStore.getState().trash[0].kind).toBe('momentNote')
+
+    await useOneFlowStore.getState().restoreTrash(useOneFlowStore.getState().trash[0].id)
+    expect(useOneFlowStore.getState().moments[0].notes).toHaveLength(1)
+    expect(useOneFlowStore.getState().moments[0].notes[0].text).toBe('被删的备注')
+  })
+
+  it('清空回收站', async () => {
+    const task = await useOneFlowStore.getState().createTask({ title: '待清空' })
+    await useOneFlowStore.getState().deleteTask(task.id)
+    expect(useOneFlowStore.getState().trash).toHaveLength(1)
+
+    await useOneFlowStore.getState().emptyTrash()
+    expect(useOneFlowStore.getState().trash).toHaveLength(0)
   })
 })

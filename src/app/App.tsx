@@ -1,5 +1,6 @@
 import { createHashRouter, Navigate, RouterProvider } from 'react-router-dom'
 import { AppShell } from '../components/AppShell'
+import { ErrorBoundary } from '../components/ErrorBoundary'
 import { CalendarPage } from '../pages/CalendarPage'
 import { InboxPage } from '../pages/InboxPage'
 import { MomentsPage } from '../pages/MomentsPage'
@@ -27,5 +28,9 @@ const router = createHashRouter([
 ])
 
 export function App() {
-  return <RouterProvider router={router} />
+  return (
+    <ErrorBoundary>
+      <RouterProvider router={router} />
+    </ErrorBoundary>
+  )
 }

@@ -2,17 +2,34 @@ import { create } from 'zustand'
 import {
   DEFAULT_PROJECT_ID,
   initialiseDatabase,
+  clearTrash,
+  readAllTrash,
+  readMeta,
+  readTrash,
+  removeMeta,
+  writeMeta,
   removeMoment,
   removeTask,
+  removeTrash,
   replaceSnapshot,
   saveBackup,
   saveMoment,
+  saveTrash,
   saveProject,
   saveTask,
 } from '../data/db'
 import { SNAPSHOT_VERSION } from '../data/types'
-import type { Moment, MomentNote, NewMomentInput, NewTaskInput, OneFlowSnapshot, Project, SnapshotBackup, Task, TaskStatus } from '../data/types'
+import type { Moment, MomentNote, NewMomentInput, NewTaskInput, OneFlowSnapshot, Project, SnapshotBackup, Task, TaskStatus, TrashEntry } from '../data/types'
 import { makeId } from '../lib/id'
+import {
+  canPersistHandle,
+  checkPermission,
+  isFileBackupSupported,
+  pickBackupDirectory,
+  requestPermission,
+  writeSnapshotToDirectory,
+  type BackupDirectoryHandle,
+} from '../lib/fileBackup'
 
 interface ToastState {
   message: string
@@ -24,6 +41,7 @@ interface OneFlowState {
   tasks: Task[]
   projects: Project[]
   moments: Moment[]
+  trash: TrashEntry[]
   ready: boolean
   /** 本地数据读取失败时的原因，用于给用户一个可操作的提示 */
   error?: string
@@ -45,7 +63,17 @@ interface OneFlowState {
   updateMomentNote: (momentId: string, noteId: string, text: string) => Promise<void>
   deleteMomentNote: (momentId: string, noteId: string) => Promise<void>
   deleteMoment: (id: string) => Promise<void>
+  restoreTrash: (entryId: string) => Promise<void>
+  emptyTrash: () => Promise<void>
   toggleAppendMode: () => void
+  backupState: BackupState
+  backupDirName?: string
+  lastBackupAt?: string
+  initBackup: () => Promise<void>
+  chooseBackupDir: () => Promise<void>
+  grantBackupPermission: () => Promise<void>
+  disableBackup: () => Promise<void>
+  writeBackupNow: () => Promise<void>
   selectTask: (id?: string) => void
   showToast: (toast: ToastState) => void
   clearToast: () => void
@@ -55,6 +83,39 @@ interface OneFlowState {
 }
 
 let initialising = false
+
+export type BackupState = 'unsupported' | 'off' | 'needs-permission' | 'active'
+
+/** 备份目录句柄存在 meta 表里，键名固定 */
+const BACKUP_DIR_META_KEY = 'backup-directory'
+
+let backupHandle: BackupDirectoryHandle | undefined
+/** 上一次写出去的内容，用来跳过没有实际变化的重复写入 */
+let lastWrittenPayload = ''
+
+/** 回收站最多保留的条数 */
+const TRASH_LIMIT = 100
+/** 回收站条目的保留天数 */
+const TRASH_TTL_DAYS = 30
+
+/**
+ * 写入回收站并顺手清理：超出条数上限或过期的条目直接丢弃。
+ * 返回清理后仍然保留的条目。
+ */
+async function pushTrash(entry: TrashEntry): Promise<TrashEntry[]> {
+  await saveTrash(entry)
+  const all = await readAllTrash()
+  const cutoff = Date.now() - TRASH_TTL_DAYS * 86_400_000
+  const kept: TrashEntry[] = []
+  for (const item of all) {
+    if (kept.length >= TRASH_LIMIT || Date.parse(item.deletedAt) < cutoff) {
+      await removeTrash(item.id)
+    } else {
+      kept.push(item)
+    }
+  }
+  return kept
+}
 
 /** 找到时间锚点最晚的一条时刻 */
 export function pickLatestMoment(moments: Moment[]): Moment | undefined {
@@ -71,7 +132,9 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
   tasks: [],
   projects: [],
   moments: [],
+  trash: [],
   ready: false,
+  backupState: 'off',
   selectedTaskId: undefined,
   toast: undefined,
   appendMode: false,
@@ -82,6 +145,7 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
     try {
       const data = await initialiseDatabase()
       set({ ...data, ready: true, error: undefined })
+      await get().initBackup()
     } catch (error) {
       // 读取失败必须落到一个可见状态，否则界面会永远停在启动页
       set({ error: error instanceof Error ? error.message : '本地数据读取失败' })
@@ -157,16 +221,21 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
     const current = get().tasks.find((task) => task.id === id)
     if (!current) return
     await removeTask(id)
+    const entry: TrashEntry = {
+      id: makeId(),
+      kind: 'task',
+      deletedAt: new Date().toISOString(),
+      task: current,
+    }
+    const trash = await pushTrash(entry)
     set((state) => ({
       tasks: state.tasks.filter((task) => task.id !== id),
+      trash,
       selectedTaskId: state.selectedTaskId === id ? undefined : state.selectedTaskId,
       toast: {
         message: '任务已删除',
         actionLabel: '撤销',
-        onAction: async () => {
-          await saveTask(current)
-          set((state) => ({ tasks: [current, ...state.tasks] }))
-        },
+        onAction: async () => { await get().restoreTrash(entry.id) },
       },
     }))
   },
@@ -280,15 +349,21 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
       updatedAt: new Date().toISOString(),
     }
     await saveMoment(next)
+    const entry: TrashEntry = {
+      id: makeId(),
+      kind: 'momentNote',
+      deletedAt: new Date().toISOString(),
+      parentId: momentId,
+      note,
+    }
+    const trash = await pushTrash(entry)
     set((state) => ({
       moments: state.moments.map((moment) => (moment.id === momentId ? next : moment)),
+      trash,
       toast: {
         message: '备注已删除',
         actionLabel: '撤销',
-        onAction: async () => {
-          await saveMoment(current)
-          set((state) => ({ moments: state.moments.map((moment) => (moment.id === momentId ? current : moment)) }))
-        },
+        onAction: async () => { await get().restoreTrash(entry.id) },
       },
     }))
   },
@@ -297,20 +372,127 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
     const current = get().moments.find((moment) => moment.id === id)
     if (!current) return
     await removeMoment(id)
+    const entry: TrashEntry = {
+      id: makeId(),
+      kind: 'moment',
+      deletedAt: new Date().toISOString(),
+      moment: current,
+    }
+    const trash = await pushTrash(entry)
     set((state) => ({
       moments: state.moments.filter((moment) => moment.id !== id),
+      trash,
       toast: {
         message: '时刻已删除',
         actionLabel: '撤销',
-        onAction: async () => {
-          await saveMoment(current)
-          set((state) => ({ moments: [current, ...state.moments] }))
-        },
+        onAction: async () => { await get().restoreTrash(entry.id) },
       },
     }))
   },
 
+  restoreTrash: async (entryId) => {
+    const entry = await readTrash(entryId)
+    if (!entry) return
+
+    if (entry.kind === 'task' && entry.task) {
+      const task = entry.task
+      await saveTask(task)
+      set((state) => ({ tasks: [task, ...state.tasks] }))
+    } else if (entry.kind === 'moment' && entry.moment) {
+      const moment = entry.moment
+      await saveMoment(moment)
+      set((state) => ({ moments: [moment, ...state.moments] }))
+    } else if (entry.kind === 'momentNote' && entry.note && entry.parentId) {
+      const parentId = entry.parentId
+      const note = entry.note
+      const parent = get().moments.find((moment) => moment.id === parentId)
+      // 原时刻已经不在了，这条备注就无处可归
+      if (parent) {
+        const next: Moment = { ...parent, notes: [...parent.notes, note] }
+        await saveMoment(next)
+        set((state) => ({ moments: state.moments.map((moment) => (moment.id === parentId ? next : moment)) }))
+      }
+    }
+
+    await removeTrash(entryId)
+    set((state) => ({ trash: state.trash.filter((item) => item.id !== entryId) }))
+  },
+
+  emptyTrash: async () => {
+    await clearTrash()
+    set({ trash: [] })
+  },
+
   toggleAppendMode: () => set((state) => ({ appendMode: !state.appendMode })),
+
+  initBackup: async () => {
+    if (!isFileBackupSupported()) {
+      set({ backupState: 'unsupported' })
+      return
+    }
+    const handle = await readMeta<BackupDirectoryHandle>(BACKUP_DIR_META_KEY)
+    if (!handle) {
+      set({ backupState: 'off' })
+      return
+    }
+    backupHandle = handle
+    const permission = await checkPermission(handle)
+    if (permission !== 'granted') {
+      set({ backupState: 'needs-permission', backupDirName: handle.name })
+      return
+    }
+    set({ backupState: 'active', backupDirName: handle.name })
+  },
+
+  chooseBackupDir: async () => {
+    if (!isFileBackupSupported()) {
+      set({ backupState: 'unsupported' })
+      return
+    }
+    const handle = await pickBackupDirectory()
+    if (!handle) return
+    backupHandle = handle
+    if (canPersistHandle(handle)) {
+      await writeMeta(BACKUP_DIR_META_KEY, handle)
+    }
+    set({ backupState: 'active', backupDirName: handle.name })
+    get().showToast({ message: `自动备份已开启：${handle.name}` })
+    await get().writeBackupNow()
+  },
+
+  grantBackupPermission: async () => {
+    if (!backupHandle) return
+    const permission = await requestPermission(backupHandle)
+    if (permission === 'granted') {
+      set({ backupState: 'active' })
+      await get().writeBackupNow()
+      return
+    }
+    get().showToast({ message: '没有拿到写入权限，自动备份保持暂停' })
+  },
+
+  disableBackup: async () => {
+    await removeMeta(BACKUP_DIR_META_KEY)
+    backupHandle = undefined
+    lastWrittenPayload = ''
+    set({ backupState: 'off', backupDirName: undefined, lastBackupAt: undefined })
+  },
+
+  writeBackupNow: async () => {
+    const handle = backupHandle
+    if (!handle || get().backupState !== 'active') return
+    const payload = JSON.stringify(get().snapshot(), null, 2)
+    if (payload === lastWrittenPayload) return
+    try {
+      await writeSnapshotToDirectory(handle, payload)
+      lastWrittenPayload = payload
+      set({ lastBackupAt: new Date().toISOString() })
+    } catch (error) {
+      console.error('自动备份失败', error)
+      set({ backupState: 'needs-permission' })
+      get().showToast({ message: '自动备份失败，请检查文件夹权限' })
+    }
+  },
 
   selectTask: (id) => set({ selectedTaskId: id }),
   showToast: (toast) => set({ toast }),
