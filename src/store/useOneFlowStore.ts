@@ -60,6 +60,7 @@ interface OneFlowState {
   updateMomentRecord: (momentId: string, text: string) => Promise<void>
   appendNoteToLatest: (text: string) => Promise<Moment>
   addMomentNote: (momentId: string, text: string) => Promise<void>
+  linkMoment: (momentId: string, taskId?: string) => Promise<void>
   updateMomentNote: (momentId: string, noteId: string, text: string) => Promise<void>
   deleteMomentNote: (momentId: string, noteId: string) => Promise<void>
   deleteMoment: (id: string) => Promise<void>
@@ -221,6 +222,15 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
     const current = get().tasks.find((task) => task.id === id)
     if (!current) return
     await removeTask(id)
+    // 时刻是独立的记录，任务没了只解绑，不跟着删；同时清掉悬空引用
+    const linked = get().moments.filter((moment) => moment.taskId === id)
+    const unlinked: Moment[] = []
+    for (const moment of linked) {
+      const next: Moment = { ...moment, updatedAt: new Date().toISOString() }
+      delete next.taskId
+      await saveMoment(next)
+      unlinked.push(next)
+    }
     const entry: TrashEntry = {
       id: makeId(),
       kind: 'task',
@@ -230,6 +240,10 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
     const trash = await pushTrash(entry)
     set((state) => ({
       tasks: state.tasks.filter((task) => task.id !== id),
+      moments: state.moments.map((moment) => {
+        const replacement = unlinked.find((item) => item.id === moment.id)
+        return replacement ?? moment
+      }),
       trash,
       selectedTaskId: state.selectedTaskId === id ? undefined : state.selectedTaskId,
       toast: {
@@ -263,6 +277,7 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
       id: makeId(),
       record: input.text?.trim() ?? '',
       notes: [],
+      ...(input.taskId ? { taskId: input.taskId } : {}),
       capturedAt,
       createdAt: now,
       updatedAt: now,
@@ -317,6 +332,16 @@ export const useOneFlowStore = create<OneFlowState>((set, get) => ({
       notes: [...current.notes, note],
       updatedAt: new Date().toISOString(),
     }
+    await saveMoment(next)
+    set((state) => ({ moments: state.moments.map((moment) => (moment.id === momentId ? next : moment)) }))
+  },
+
+  linkMoment: async (momentId, taskId) => {
+    const current = get().moments.find((moment) => moment.id === momentId)
+    if (!current) return
+    const next: Moment = { ...current, updatedAt: new Date().toISOString() }
+    if (taskId) next.taskId = taskId
+    else delete next.taskId
     await saveMoment(next)
     set((state) => ({ moments: state.moments.map((moment) => (moment.id === momentId ? next : moment)) }))
   },

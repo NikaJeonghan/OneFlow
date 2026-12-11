@@ -1,5 +1,6 @@
 import { History, Sparkles } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { LiveClock } from '../components/LiveClock'
 import { MomentComposer } from '../components/MomentComposer'
 import { MomentEntry } from '../components/MomentEntry'
@@ -13,6 +14,19 @@ export function MomentsPage() {
   const today = todayKey()
   const todayCount = moments.filter((moment) => toDateKey(new Date(moment.capturedAt)) === today).length
   const noteCount = moments.reduce((total, moment) => total + moment.notes.length, 0)
+
+  // 从搜索结果跳过来时，定位并高亮那一条时刻
+  const [searchParams] = useSearchParams()
+  const focusId = searchParams.get('m')
+  useEffect(() => {
+    if (!focusId) return
+    const element = document.querySelector(`[data-moment-id="${focusId}"]`)
+    if (!element) return
+    element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    element.classList.add('is-focused')
+    const timer = window.setTimeout(() => element.classList.remove('is-focused'), 2400)
+    return () => window.clearTimeout(timer)
+  }, [focusId])
 
   return (
     <div className="page moments-page">

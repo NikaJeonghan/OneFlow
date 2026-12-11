@@ -1,4 +1,4 @@
-import { Check, Copy, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Check, Copy, Link2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Moment } from '../data/types'
 import { formatFullTimestamp, formatMomentForCopy, formatMomentTime, formatRelativeTime } from '../lib/clock'
@@ -12,6 +12,9 @@ export function MomentEntry({ moment }: { moment: Moment }) {
   const deleteMomentNote = useOneFlowStore((state) => state.deleteMomentNote)
   const deleteMoment = useOneFlowStore((state) => state.deleteMoment)
   const showToast = useOneFlowStore((state) => state.showToast)
+  const tasks = useOneFlowStore((state) => state.tasks)
+  const selectTask = useOneFlowStore((state) => state.selectTask)
+  const linkedTask = moment.taskId ? tasks.find((task) => task.id === moment.taskId) : undefined
 
   const [editingRecord, setEditingRecord] = useState(false)
   const [recordDraft, setRecordDraft] = useState(moment.record)
@@ -97,7 +100,7 @@ export function MomentEntry({ moment }: { moment: Moment }) {
   }
 
   return (
-    <li className={`moment-entry ${isBare ? 'is-bare' : ''}`}>
+    <li className={`moment-entry ${isBare ? 'is-bare' : ''}`} data-moment-id={moment.id}>
       <button
         className="moment-entry-time"
         onClick={copyTimestamp}
@@ -110,6 +113,11 @@ export function MomentEntry({ moment }: { moment: Moment }) {
       </button>
 
       <div className="moment-entry-body">
+        {linkedTask && (
+          <button className="moment-linked-task" onClick={() => selectTask(linkedTask.id)} title="打开所属任务">
+            <Link2 size={12} /> {linkedTask.title}
+          </button>
+        )}
         {editingRecord ? (
           <div className="moment-record-edit">
             <textarea

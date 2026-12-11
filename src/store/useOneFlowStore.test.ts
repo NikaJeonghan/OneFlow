@@ -254,3 +254,31 @@ describe('回收站', () => {
     expect(useOneFlowStore.getState().trash).toHaveLength(0)
   })
 })
+describe('任务与时刻的关联', () => {
+  it('记录时刻时可以带上任务', async () => {
+    const task = await useOneFlowStore.getState().createTask({ title: '重构登录' })
+    const moment = await useOneFlowStore.getState().createMoment({ text: '开始改', taskId: task.id })
+    expect(moment.taskId).toBe(task.id)
+  })
+
+  it('可以随时把时刻挂到任务上，也可以解开', async () => {
+    const task = await useOneFlowStore.getState().createTask({ title: '重构登录' })
+    const moment = await useOneFlowStore.getState().createMoment({ text: '开始改' })
+
+    await useOneFlowStore.getState().linkMoment(moment.id, task.id)
+    expect(useOneFlowStore.getState().moments[0].taskId).toBe(task.id)
+
+    await useOneFlowStore.getState().linkMoment(moment.id, undefined)
+    expect(useOneFlowStore.getState().moments[0].taskId).toBeUndefined()
+  })
+
+  it('任务被删掉后时刻只是解绑，不会一起消失', async () => {
+    const task = await useOneFlowStore.getState().createTask({ title: '重构登录' })
+    await useOneFlowStore.getState().createMoment({ text: '开始改', taskId: task.id })
+
+    await useOneFlowStore.getState().deleteTask(task.id)
+
+    expect(useOneFlowStore.getState().moments).toHaveLength(1)
+    expect(useOneFlowStore.getState().moments[0].taskId).toBeUndefined()
+  })
+})

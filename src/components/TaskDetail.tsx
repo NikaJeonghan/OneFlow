@@ -1,6 +1,7 @@
-import { CalendarDays, Clock3, FolderKanban, ListChecks, Tag, Trash2, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { CalendarDays, Clock3, FolderKanban, Link2Off, ListChecks, Tag, Timer, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { PRIORITY_LABELS, STATUS_LABELS, type Task, type TaskPriority, type TaskStatus } from '../data/types'
+import { formatMomentTime } from '../lib/clock'
 import { useOneFlowStore } from '../store/useOneFlowStore'
 
 export function TaskDetail() {
@@ -10,9 +11,30 @@ export function TaskDetail() {
   const selectTask = useOneFlowStore((state) => state.selectTask)
   const updateTask = useOneFlowStore((state) => state.updateTask)
   const deleteTask = useOneFlowStore((state) => state.deleteTask)
+  const moments = useOneFlowStore((state) => state.moments)
+  const createMoment = useOneFlowStore((state) => state.createMoment)
+  const linkMoment = useOneFlowStore((state) => state.linkMoment)
   const task = tasks.find((item) => item.id === selectedTaskId)
   const [draft, setDraft] = useState<Task | undefined>(task)
   const [tagText, setTagText] = useState(task?.tags.join(', ') ?? '')
+  const [capturing, setCapturing] = useState(false)
+  const [captureText, setCaptureText] = useState('')
+
+  const linkedMoments = useMemo(
+    () =>
+      moments
+        .filter((moment) => moment.taskId === selectedTaskId)
+        .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt)),
+    [moments, selectedTaskId],
+  )
+  const linkCandidates = useMemo(
+    () =>
+      moments
+        .filter((moment) => !moment.taskId)
+        .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
+        .slice(0, 8),
+    [moments],
+  )
 
   useEffect(() => {
     setDraft(task)
@@ -34,6 +56,13 @@ export function TaskDetail() {
     const next = { ...draft!, ...patch }
     setDraft(next)
     void updateTask(task!.id, patch)
+  }
+
+  async function captureMoment() {
+    const capturedAt = new Date().toISOString()
+    await createMoment({ text: captureText.trim(), capturedAt, taskId: task!.id })
+    setCaptureText('')
+    setCapturing(false)
   }
 
   function saveTags() {
@@ -148,6 +177,74 @@ export function TaskDetail() {
               onChange={(event) => change({ notes: event.target.value })}
             />
           </label>
+
+          <section className="detail-moments">
+            <div className="detail-moments-head">
+              <span><Timer size={15} /> 时刻记录</span>
+              <button className="text-button" onClick={() => setCapturing((value) => !value)}>
+                {capturing ? '取消' : '+ 记录此刻'}
+              </button>
+            </div>
+
+            {capturing && (
+              <div className="detail-moment-capture">
+                <input
+                  value={captureText}
+                  autoFocus
+                  placeholder="这一刻发生了什么？"
+                  aria-label="记录此刻的内容"
+                  onChange={(event) => setCaptureText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      void captureMoment()
+                    }
+                    if (event.key === 'Escape') setCapturing(false)
+                  }}
+                />
+                <button className="button button-small button-primary" onClick={() => void captureMoment()}>保存</button>
+              </div>
+            )}
+
+            {linkedMoments.length === 0 && !capturing ? (
+              <p className="detail-moments-empty">还没有关联的时刻。点「记录此刻」把这个任务的时间点钉下来。</p>
+            ) : (
+              <ul className="detail-moment-list">
+                {linkedMoments.map((moment) => (
+                  <li key={moment.id}>
+                    <time>{formatMomentTime(moment.capturedAt)}</time>
+                    <span>{moment.record || '（只有时间点）'}</span>
+                    <button
+                      className="icon-button subtle"
+                      onClick={() => void linkMoment(moment.id, undefined)}
+                      aria-label="取消关联这条时刻"
+                      title="取消关联"
+                    >
+                      <Link2Off size={13} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {linkCandidates.length > 0 && (
+              <select
+                className="detail-moment-picker"
+                value=""
+                aria-label="关联已有时刻"
+                onChange={(event) => {
+                  if (event.target.value) void linkMoment(event.target.value, task!.id)
+                }}
+              >
+                <option value="">关联已有时刻…</option>
+                {linkCandidates.map((moment) => (
+                  <option key={moment.id} value={moment.id}>
+                    {formatMomentTime(moment.capturedAt)} {moment.record || '（只有时间点）'}
+                  </option>
+                ))}
+              </select>
+            )}
+          </section>
 
           <div className="detail-timestamp">
             创建于 {new Date(task.createdAt).toLocaleString('zh-CN')} · 更新于 {new Date(task.updatedAt).toLocaleString('zh-CN')}

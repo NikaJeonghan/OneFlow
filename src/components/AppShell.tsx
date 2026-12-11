@@ -15,6 +15,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { formatChineseDate, todayKey, toDateKey } from '../lib/date'
 import { ErrorBoundary } from './ErrorBoundary'
 import { useAutoBackup } from '../lib/useAutoBackup'
+import { useGoToShortcuts } from '../lib/useGoToShortcuts'
 import { LiveClock } from './LiveClock'
 import { useOneFlowStore } from '../store/useOneFlowStore'
 import { QuickCapture } from './QuickCapture'
@@ -70,6 +71,7 @@ export function AppShell() {
   const [captureOpen, setCaptureOpen] = useState(false)
   const location = useLocation()
   useAutoBackup()
+  useGoToShortcuts()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   useEffect(() => {

@@ -48,6 +48,8 @@ export interface Moment {
   id: string
   record: string
   notes: MomentNote[]
+  /** 归属的任务。一条时刻只属于一个任务，任务被删掉后这里会清空而不是留下悬空引用。 */
+  taskId?: string
   capturedAt: string
   createdAt: string
   updatedAt: string
@@ -110,6 +112,8 @@ export interface NewMomentInput {
   text?: string
   /** 省略时由数据层取当前时刻 */
   capturedAt?: string
+  /** 关联到某个任务 */
+  taskId?: string
 }
 
 export const STATUS_LABELS: Record<TaskStatus, string> = {

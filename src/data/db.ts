@@ -57,6 +57,8 @@ class OneFlowDatabase extends Dexie {
     this.version(5).stores({ backups: 'id,savedAt' })
     // 回收站同理：删除只是标记，数据仍在，随时可以放回去
     this.version(6).stores({ trash: 'id,kind,deletedAt' })
+    // 时刻可以归属到某个任务，给 taskId 建索引方便查
+    this.version(7).stores({ moments: 'id,capturedAt,taskId' })
   }
 }
 
@@ -226,6 +228,7 @@ function isMoment(value: unknown): value is Moment {
     typeof moment.record === 'string' &&
     Array.isArray(moment.notes) &&
     moment.notes.every(isMomentNote) &&
+    (moment.taskId === undefined || typeof moment.taskId === 'string') &&
     typeof moment.capturedAt === 'string' &&
     !Number.isNaN(Date.parse(moment.capturedAt)) &&
     typeof moment.createdAt === 'string' &&
@@ -246,6 +249,7 @@ function upgradeMoment(value: unknown, version: number): Moment {
     record?: unknown
     note?: unknown
     notes?: unknown
+    taskId?: unknown
     capturedAt: string
     createdAt: string
     updatedAt: string
@@ -258,6 +262,7 @@ function upgradeMoment(value: unknown, version: number): Moment {
       ...base,
       record: raw.record as string,
       notes: (Array.isArray(raw.notes) ? raw.notes : []) as MomentNote[],
+      ...(typeof raw.taskId === 'string' ? { taskId: raw.taskId } : {}),
     }
   }
   if (version === 3) {
