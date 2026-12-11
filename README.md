@@ -49,9 +49,8 @@ pnpm build
 pnpm test
 ```
 
-## 产品文档
+## 文档
 
-- [产品与竞品设计](product-design.md)
 - [MVP 需求与验收标准](docs/product-requirements.md)
 - [技术与界面架构](docs/architecture.md)
 
@@ -84,8 +83,14 @@ pnpm scan:privacy     # 手动扫描暂存区
 - 邮箱地址（公开联系方式需在 `scripts/privacy-scan.mjs` 的白名单里登记）
 - 应用导出的快照和日志（即使改了文件名，也会按内容特征识别）
 
-钩子由 `pnpm install` 自动安装（`scripts/install-hooks.mjs` 设置 `core.hooksPath`），
-所以新克隆的仓库同样受保护。导出文件请放在仓库之外，或保持 `oneflow-*` 这类被忽略的文件名。
+这个检查是**可选的**，不会随 `pnpm install` 自动装上。想在自己机器上启用：
+
+```bash
+pnpm setup:hooks
+```
+
+它只是把 `core.hooksPath` 指向 `.githooks/`，装一次永久生效；不想用就不装，
+不影响开发和提交。导出文件请放在仓库之外，或保持 `oneflow-*` 这类被忽略的文件名。
 
 ## 许可证
 

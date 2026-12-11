@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepare": "node scripts/install-hooks.mjs",
+    "setup:hooks": "node scripts/install-hooks.mjs",
     "scan:privacy": "node scripts/privacy-scan.mjs --staged"
   },
   "dependencies": {

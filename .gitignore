@@ -26,3 +26,6 @@ oneflow-*.txt
 .idea/
 *.swp
 *.swo
+
+# 产品策略草稿：只留在本地，不进入仓库
+product-design.md
